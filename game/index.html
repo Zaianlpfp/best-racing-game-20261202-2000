@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ember Ridge Grand Prix — Make the Best Racing Game</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">🏁 EMBER RIDGE <span>GRAND PRIX</span></div>
+  <div class="hint">Arrows / WASD drive &nbsp;•&nbsp; R restart &nbsp;•&nbsp; T reset to track &nbsp;•&nbsp; P pause &nbsp;•&nbsp; M mute</div>
+  <button id="startBtn" type="button">START RACE</button>
+</header>
+<main class="stage">
+  <canvas id="game" width="1280" height="720"></canvas>
+</main>
+<footer class="foot">
+  3 laps around the Ember Ridge Circuit — beat VEX, NOVA and JOLT. First across the checkered line wins.
+  Screenshots: add <code>?shot=start</code>, <code>?shot=mid</code>, <code>?shot=chase</code> or <code>?shot=finish</code> to the URL to jump to that race moment.
+</footer>
+<script src="racing.js"></script>
+<script>
+(function () {
+  var canvas = document.getElementById("game");
+  var ctx = canvas.getContext("2d");
+  var game = RacingGame.createGame();
+  var keys = {};
+  var params = new URLSearchParams(location.search);
+  var shot = params.get("shot") || "start";
+  var audio = null, engineOsc = null, engineGain = null;
+
+  function beep(freq, dur, type) {
+    if (game._state.muted) return;
+    try {
+      if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+      var o = audio.createOscillator(), g = audio.createGain();
+      o.type = type || "sine"; o.frequency.value = freq;
+      g.gain.setValueAtTime(0.12, audio.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + dur);
+      o.connect(g); g.connect(audio.destination);
+      o.start(); o.stop(audio.currentTime + dur);
+    } catch (e) { /* audio is optional */ }
+  }
+  function engine(on) {
+    try {
+      if (on && !engineOsc) {
+        if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+        engineOsc = audio.createOscillator(); engineGain = audio.createGain();
+        engineOsc.type = "sawtooth"; engineOsc.frequency.value = 70;
+        engineGain.gain.value = 0.0;
+        engineOsc.connect(engineGain); engineGain.connect(audio.destination);
+        engineOsc.start();
+      } else if (!on && engineOsc) {
+        engineOsc.stop(); engineOsc = null; engineGain = null;
+      }
+    } catch (e) { /* audio is optional */ }
+  }
+
+  var lastLap = 0;
+  function pollEvents() {
+    if (game.lapsDone > lastLap) { beep(880, 0.25, "square"); lastLap = game.lapsDone; }
+    if (game.phase === "finished" && !pollEvents.done) { pollEvents.done = true; beep(523, 0.18); setTimeout(function () { beep(659, 0.18); }, 180); setTimeout(function () { beep(784, 0.4); }, 360); engine(false); }
+    if (game.phase === "racing" && engineOsc && engineGain) {
+      engineGain.gain.value = game._state.muted ? 0 : 0.02 + Math.abs(game.car.speed) / 520 * 0.035;
+      engineOsc.frequency.value = 65 + Math.abs(game.car.speed) * 0.28;
+    }
+  }
+
+  function input() {
+    return {
+      up: !!(keys.ArrowUp || keys.KeyW),
+      down: !!(keys.ArrowDown || keys.KeyS),
+      left: !!(keys.ArrowLeft || keys.KeyA),
+      right: !!(keys.ArrowRight || keys.KeyD),
+    };
+  }
+
+  function startRace() {
+    if (game.phase === "ready" || game.phase === "finished") {
+      lastLap = 0; pollEvents.done = false;
+      game.start();
+      engine(true);
+      beep(440, 0.15, "square");
+      document.getElementById("startBtn").textContent = "RESTART (R)";
+    }
+  }
+
+  window.addEventListener("keydown", function (e) {
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].indexOf(e.code) >= 0) e.preventDefault();
+    keys[e.code] = true;
+    if (e.code === "Enter") startRace();
+    if (e.code === "KeyR") { lastLap = 0; pollEvents.done = false; game.restart(); engine(true); }
+    if (e.code === "KeyT") game.resetToTrack();
+    if (e.code === "KeyP") game.togglePause();
+    if (e.code === "KeyM") { game._state.muted = !game._state.muted; }
+  });
+  window.addEventListener("keyup", function (e) { keys[e.code] = false; });
+  document.getElementById("startBtn").addEventListener("click", startRace);
+  canvas.addEventListener("click", function () { if (game.phase === "ready" || game.phase === "finished") startRace(); });
+
+  // Screenshot states jump straight into the action (real renders of the game).
+  if (shot !== "start") {
+    game.applyShot(shot);
+    if (shot === "finish") { lastLap = 3; }
+  }
+
+  var last = performance.now();
+  function frame(now) {
+    var dt = Math.min((now - last) / 1000, 1 / 30);
+    last = now;
+    game.step(dt, input());
+    pollEvents();
+    game.render(ctx, canvas.width, canvas.height);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
